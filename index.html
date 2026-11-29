@@ -33,10 +33,10 @@
     #sheet { position: absolute; z-index: 2000; left: 50%; bottom: 0; transform: translate(-50%, 110%);
       width: min(440px, 100vw); background: rgba(18,22,34,.98); border: 1px solid #ff6ec7; border-bottom: none;
       border-radius: 16px 16px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
-      box-shadow: 0 -10px 30px rgba(0,0,0,.6); transition: transform .18s ease; }
+      box-shadow: 0 -10px 30px rgba(0,0,0,.6); transition: transform .18s ease; max-height: 85vh; overflow-y: auto; }
     #sheet.open { transform: translate(-50%, 0); }
     #sheet .hint { font-size: 12px; color: #ff9ad9; margin-bottom: 8px; }
-    #cats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+    #cats { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
     .cat { flex: 0 0 auto; background: rgba(255,255,255,.08); border: 1px solid transparent; color: #fff;
       border-radius: 10px; padding: 7px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
     .cat.sel { background: rgba(255,110,199,.25); border-color: #ff6ec7; }
@@ -179,18 +179,23 @@
     let crewCode = store("gta6_code") || "";
 
     /**
-     * Schickt eine Anfrage an das Apps Script.
-     * Wichtig: Der Body ist ein einfacher Text (kein Content-Type-Header), damit der
-     * Browser keine "Preflight"-Anfrage schickt – die würde Apps Script nicht beantworten.
+     * Schickt eine Anfrage an das Apps Script (als GET, das funktioniert in allen Browsern).
+     * Der Zeitstempel "t" verhindert, dass der Browser eine alte Antwort aus dem Cache nimmt.
      */
     async function api(action, payload = {}) {
       if (!API_URL) throw new Error("API_URL fehlt");
-      const res = await fetch(API_URL, {
-        method: "POST",
-        redirect: "follow",
-        body: JSON.stringify({ code: crewCode, action, ...payload })
+      const params = new URLSearchParams({
+        action, code: crewCode, data: JSON.stringify(payload), t: Date.now()
       });
-      const data = await res.json();                    // schlägt fehl, wenn Google eine HTML-Fehlerseite liefert
+      let res;
+      try {
+        res = await fetch(`${API_URL}?${params}`, { redirect: "follow" });
+      } catch (e) {
+        throw new Error("Keine Verbindung zum Script");   // Safari meldet dann nur "Load failed"
+      }
+      let data;
+      try { data = await res.json(); }                    // schlägt fehl, wenn Google eine HTML-Fehlerseite liefert
+      catch (e) { throw new Error("Ungültige Antwort vom Script"); }
       if (data.ok) return data;
       if (data.error === "unauthorized") { openGate("Falscher Code."); }
       throw new Error(data.error || "Unbekannter Fehler");

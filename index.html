@@ -26,17 +26,31 @@
     #status { position: absolute; left: 10px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 1000;
       background: rgba(18,22,34,.9); padding: 5px 11px; border-radius: 16px; font-size: 12px; border: 1px solid rgba(255,255,255,.15); }
 
-    /* Eingabe-Sheet */
+    /* Eingabe-Sheet & Kategorien (für iOS optimiert) */
     #sheet { position: absolute; z-index: 2000; left: 50%; bottom: 0; transform: translate(-50%, 110%);
       width: min(440px, 100vw); background: rgba(18,22,34,.98); border: 1px solid #ff6ec7; border-bottom: none;
       border-radius: 16px 16px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
       box-shadow: 0 -10px 30px rgba(0,0,0,.6); transition: transform .18s ease; }
     #sheet.open { transform: translate(-50%, 0); }
     #sheet .hint { font-size: 12px; color: #ff9ad9; margin-bottom: 8px; }
-    #cats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+    
+    #cats { 
+      display: flex; 
+      gap: 6px; 
+      overflow-x: auto; 
+      padding-bottom: 8px; 
+      -webkit-overflow-scrolling: touch; 
+      white-space: nowrap;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    #cats::-webkit-scrollbar { display: none; }
+
     .cat { flex: 0 0 auto; background: rgba(255,255,255,.08); border: 1px solid transparent; color: #fff;
       border-radius: 10px; padding: 7px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
     .cat.sel { background: rgba(255,110,199,.25); border-color: #ff6ec7; }
+
     #sheet input { width: 100%; padding: 10px; margin-bottom: 8px; border-radius: 8px; font-size: 15px;
       border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.4); color: #fff; }
     .row { display: flex; gap: 8px; }
@@ -82,18 +96,17 @@
   </div>
 
   <script>
-    /* =====================  KARTEN-KONFIG  =====================
-       1) Eigene Kacheln (empfohlen): trage hier die Adresse deines
-          GitHub-Pages-Repos ein, z. B. "https://deinname.github.io/gta6-tiles"
-          (ohne Schrägstrich am Ende). Kacheln: GTADB, CC BY 4.0.
-       2) Leer lassen = vorübergehend die Open GTA 6 Map (CC BY 4.0).      */
+    /* =====================  KARTEN-KONFIG  ===================== */
     const TILE_HOST = "https://manuelgaechter.github.io/gta6-tiles";
+    
+    // DEINE APPS SCRIPT WEB-APP URL:
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbxZWrtv5lH4lUS4Tw9QxLMRV7yMJgW1Q-beWUWnqltOI7a4cUbwx5YGvoEuGVKMkndR/exec";
 
     const SOURCES = {
       gtadb: {
         layers: { "Tag": `${TILE_HOST}/tiles/day/{z}/{z},{y},{x}.jpg` },
         tile: { tileSize: 256, minZoom: 0, maxNativeZoom: 5, maxZoom: 7 },
-        bounds: [[-828, 136], [-136, 672]],      // Kartenausschnitt in Karteneinheiten [lat, lng]
+        bounds: [[-828, 136], [-136, 672]],
         attribution: 'Kacheln: <a href="https://map.gtadb.org" target="_blank" rel="noopener">GTADB</a> (CC BY 4.0)'
       },
       fallback: {
@@ -128,14 +141,13 @@
     const $ = id => document.getElementById(id);
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
     function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
-    const hasGas = typeof google !== "undefined" && google.script && google.script.run;
 
-    let docs = [];                 // aktueller Stand (lokal, sofort aktualisiert)
-    let pins = {};                 // id -> { marker, sig }
+    let docs = [];
+    let pins = {};
     let activeFilters = new Set(CATEGORIES.map(c => c.id));
-    let pending = 0;               // laufende Server-Aufrufe
+    let pending = 0;
     let movingId = null;
-    let draft = null;              // { marker, cat }
+    let draft = null;
     let draftCat = CATEGORIES[0].id;
 
     /* ---------- Status ---------- */
@@ -144,14 +156,21 @@
     }
     function toast(msg) { $("status").textContent = msg; setTimeout(setStatus, 3000); }
 
-    /* ---------- Server-Aufruf: Änderung sofort anzeigen, im Hintergrund speichern ---------- */
+    /* ---------- Server-Aufruf via Fetch an Google Apps Script ---------- */
     function server(fn, ...args) {
-      if (!hasGas) { toast("⚠️ Vorschau – wird nicht gespeichert"); return; }
+      if (!GAS_URL) { toast("⚠️ Keine GAS_URL hinterlegt"); return; }
       pending++; setStatus();
-      google.script.run
-        .withSuccessHandler(() => { pending--; setStatus(); })
-        .withFailureHandler(err => { pending--; toast("❌ Speichern fehlgeschlagen"); loadMarkers(true); })
-        [fn](...args);
+      
+      fetch(GAS_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ fn, args })
+      }).then(() => {
+        pending--; setStatus();
+      }).catch(() => {
+        pending--; toast("❌ Speichern fehlgeschlagen"); loadMarkers(true);
+      });
     }
 
     /* ---------- Karte ---------- */
@@ -193,7 +212,7 @@
       });
     })();
 
-    /* ---------- Pins zeichnen (nur Änderungen, offene Popups bleiben stehen) ---------- */
+    /* ---------- Pins zeichnen ---------- */
     function pinIcon(item, extra = "") {
       return L.divIcon({ className: "", iconSize: [32, 32], iconAnchor: [16, 16],
         html: `<div class="pin ${item.found ? "found" : ""} ${extra}">${catOf(item.category).icon}</div>` });
@@ -284,7 +303,7 @@
 
     map.on("click", e => {
       if (movingId) return;
-      if (draft) { draft.marker.setLatLng(e.latlng); return; }       // zweiter Klick verschiebt den Entwurf
+      if (draft) { draft.marker.setLatLng(e.latlng); return; }
       const marker = L.marker(e.latlng, { icon: pinIcon({ category: draftCat }, "draft"), draggable: true, zIndexOffset: 1000 }).addTo(map);
       draft = { marker };
       sheet.classList.add("open");
@@ -318,17 +337,21 @@
     };
     $("f-title").addEventListener("keydown", e => { if (e.key === "Enter") $("b-save").click(); });
 
-    /* ---------- Laden & Abgleich mit anderen ---------- */
+    /* ---------- Laden der Marker aus Google Sheet via Fetch ---------- */
     function loadMarkers(force) {
-      if (!hasGas) { docs = []; render(); $("status").textContent = "⚠️ Vorschau-Modus"; return; }
-      if (!force && (pending > 0 || movingId)) return;        // eigene Änderungen nicht überschreiben
-      google.script.run
-        .withSuccessHandler(data => {
+      if (!GAS_URL) { docs = []; render(); $("status").textContent = "⚠️ Keine GAS_URL konfiguriert"; return; }
+      if (!force && (pending > 0 || movingId)) return;
+      
+      fetch(GAS_URL + "?action=getMarkers")
+        .then(res => res.json())
+        .then(data => {
           if (!force && (pending > 0 || movingId)) return;
-          docs = data; render();
+          docs = data; 
+          render();
         })
-        .withFailureHandler(() => toast("❌ Laden fehlgeschlagen"))
-        .getMarkers();
+        .catch(() => {
+          if (force) { $("status").textContent = "❌ Verbindung zum Sheet fehlgeschlagen"; }
+        });
     }
     loadMarkers(true);
     setInterval(() => { if (!document.hidden) loadMarkers(false); }, 20000);

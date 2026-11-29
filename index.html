@@ -36,10 +36,11 @@
       box-shadow: 0 -10px 30px rgba(0,0,0,.6); transition: transform .18s ease; max-height: 85vh; overflow-y: auto; }
     #sheet.open { transform: translate(-50%, 0); }
     #sheet .hint { font-size: 12px; color: #ff9ad9; margin-bottom: 8px; }
-    #cats { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; }
-    .cat { flex: 0 0 auto; background: rgba(255,255,255,.08); border: 1px solid transparent; color: #fff;
-      border-radius: 10px; padding: 7px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+    #cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 6px; }
+    .cat { background: rgba(255,255,255,.08); border: 1px solid transparent; color: #fff;
+      border-radius: 10px; padding: 9px 0; font-size: 22px; line-height: 1; cursor: pointer; text-align: center; }
     .cat.sel { background: rgba(255,110,199,.25); border-color: #ff6ec7; }
+    #cat-label { font-size: 13px; font-weight: 600; color: #ff9ad9; margin-bottom: 8px; min-height: 18px; }
     #sheet input, #gate input { width: 100%; padding: 10px; margin-bottom: 8px; border-radius: 8px; font-size: 16px; /* 16px verhindert Zoom auf dem iPhone */
       border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.4); color: #fff; }
     .row { display: flex; gap: 8px; }
@@ -86,6 +87,7 @@
   <div id="sheet">
     <div class="hint">Pin ist gesetzt – zieh ihn bei Bedarf an die genaue Stelle.</div>
     <div id="cats"></div>
+    <div id="cat-label"></div>
     <input id="f-title" type="text" placeholder="Bezeichnung (optional)" maxlength="80" autocomplete="off" />
     <input id="f-author" type="text" placeholder="Dein Name" maxlength="30" autocomplete="off" />
     <div class="row">
@@ -382,17 +384,26 @@
     const sheet = $("sheet");
 
     (function buildCats() {
+      // zuletzt benutzte Kategorie wiederherstellen
+      const saved = store("gta6_cat");
+      if (saved && CATEGORIES.some(c => c.id === saved)) draftCat = saved;
+      const showLabel = () => { const c = catOf(draftCat); $("cat-label").textContent = `${c.icon} ${c.label}`; };
+
       CATEGORIES.forEach(c => {
         const b = document.createElement("button");
         b.className = "cat" + (c.id === draftCat ? " sel" : ""); b.dataset.id = c.id;
-        b.textContent = `${c.icon} ${c.label}`;
+        b.textContent = c.icon;                 // nur das Symbol, der Name steht unter dem Raster
+        b.title = c.label; b.setAttribute("aria-label", c.label);
         b.onclick = () => {
           draftCat = c.id;
+          store("gta6_cat", c.id);
           document.querySelectorAll(".cat").forEach(x => x.classList.toggle("sel", x.dataset.id === c.id));
+          showLabel();
           if (draft) draft.marker.setIcon(pinIcon({ category: c.id }, "draft"));
         };
         $("cats").appendChild(b);
       });
+      showLabel();
     })();
     $("f-author").value = store("gta6_author") || "";
 

@@ -1,5 +1,9 @@
 # gta6-tiles
 
+
+[![Map öffnen](https://img.shields.io/badge/🗺️_GTA_VI_Map-Live_öffnen-ff6ec7?style=for-the-badge)]([https://manuelgaechter.github.io/dein-repo-name/](https://manuelgaechter.github.io/gta6-tiles/))
+
+
 Kartenkacheln für eine private GTA-VI-Crew-Karte.
 
 Quelle: "GTA VI Map Tiles (CC BY 4.0) — https://map.gtadb.org"

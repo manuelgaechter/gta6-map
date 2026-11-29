@@ -6,11 +6,12 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
+    /* Grundlegendes Reseten und Layout für die Vollbild-Karte */
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     html, body { height: 100%; width: 100%; background: #0d1626; color: #fff; overflow: hidden; }
     #map { position: absolute; inset: 0; background: #0d1626; }
 
-    /* Filterleiste */
+    /* Filterleiste oben links */
     #topbar { position: absolute; top: 10px; left: 10px; right: 56px; z-index: 1000; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
     #topbar > * { pointer-events: auto; }
     #filter-btn, .chip {
@@ -22,11 +23,11 @@
     #filters.open { display: flex; }
     .chip.off { opacity: .4; text-decoration: line-through; }
 
-    /* Statusanzeige */
+    /* Statusanzeige unten links (z. B. Anzahl Marker / Speichern-Status) */
     #status { position: absolute; left: 10px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 1000;
       background: rgba(18,22,34,.9); padding: 5px 11px; border-radius: 16px; font-size: 12px; border: 1px solid rgba(255,255,255,.15); }
 
-    /* Eingabe-Sheet & Kategorien (für iOS optimiert) */
+    /* Eingabe-Sheet unten (für neuen Pin) – für iOS optimiert */
     #sheet { position: absolute; z-index: 2000; left: 50%; bottom: 0; transform: translate(-50%, 110%);
       width: min(440px, 100vw); background: rgba(18,22,34,.98); border: 1px solid #ff6ec7; border-bottom: none;
       border-radius: 16px 16px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
@@ -34,6 +35,7 @@
     #sheet.open { transform: translate(-50%, 0); }
     #sheet .hint { font-size: 12px; color: #ff9ad9; margin-bottom: 8px; }
     
+    /* Kategorien-Leiste (flüssiges horizontales Scrollen auf iOS) */
     #cats { 
       display: flex; 
       gap: 6px; 
@@ -58,7 +60,7 @@
     .btn.save { background: #ff6ec7; color: #111; }
     .btn.cancel { background: rgba(255,255,255,.12); color: #fff; }
 
-    /* Pins */
+    /* Pin-Styling auf der Karte */
     .pin { width: 32px; height: 32px; border-radius: 50%; background: #181c2c; border: 2px solid #ff6ec7;
       display: flex; align-items: center; justify-content: center; font-size: 17px; box-shadow: 0 2px 8px rgba(0,0,0,.7); }
     .pin.found { opacity: .5; border-color: #4ade80; }
@@ -66,7 +68,7 @@
     .pin.moving { border-color: #facc15; box-shadow: 0 0 0 4px rgba(250,204,21,.35); }
     @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(255,110,199,.3); } }
 
-    /* Popup */
+    /* Leaflet Popup Design */
     .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #181c2c !important; color: #fff !important; border: 1px solid rgba(255,255,255,.15); }
     .leaflet-popup-close-button { color: #fff !important; }
     .leaflet-control-attribution { background: rgba(18,22,34,.8) !important; color: #aaa !important; }
@@ -96,10 +98,10 @@
   </div>
 
   <script>
-    /* =====================  KARTEN-KONFIG  ===================== */
+    /* =====================  KARTEN-KONFIGURATION  ===================== */
     const TILE_HOST = "https://manuelgaechter.github.io/gta6-tiles";
     
-    // DEINE APPS SCRIPT WEB-APP URL:
+    // DEINE APPS SCRIPT WEB-APP URL (Datenbank-Schnittstelle):
     const GAS_URL = "https://script.google.com/macros/s/AKfycbxZWrtv5lH4lUS4Tw9QxLMRV7yMJgW1Q-beWUWnqltOI7a4cUbwx5YGvoEuGVKMkndR/exec";
 
     const SOURCES = {
@@ -122,8 +124,9 @@
     const SRC = TILE_HOST ? SOURCES.gtadb : SOURCES.fallback;
     const BASE_LAYERS = SRC.layers, TILE_OPTS = SRC.tile, ATTRIBUTION = SRC.attribution;
     const bounds = SRC.bounds;
-    /* ======================================================== */
+    /* ================================================================== */
 
+    // Definition der Collectible-Kategorien
     const CATEGORIES = [
       { id: "cards",       icon: "🃏", label: "Sammelkarten" },
       { id: "waink",       icon: "📱", label: "WAINK-Scans" },
@@ -150,13 +153,13 @@
     let draft = null;
     let draftCat = CATEGORIES[0].id;
 
-    /* ---------- Status ---------- */
+    /* ---------- Statusanzeige aktualisieren ---------- */
     function setStatus() {
       $("status").textContent = pending > 0 ? "⏳ Speichere…" : `✅ ${docs.length} Marker`;
     }
     function toast(msg) { $("status").textContent = msg; setTimeout(setStatus, 3000); }
 
-    /* ---------- Server-Aufruf via Fetch an Google Apps Script ---------- */
+    /* ---------- Server-Aufruf via POST (Änderungen an Google Sheet senden) ---------- */
     function server(fn, ...args) {
       if (!GAS_URL) { toast("⚠️ Keine GAS_URL hinterlegt"); return; }
       pending++; setStatus();
@@ -173,188 +176,7 @@
       });
     }
 
-    /* ---------- Karte ---------- */
+    /* ---------- Leaflet Karte initialisieren ---------- */
     const map = L.map("map", {
       crs: L.CRS.Simple, minZoom: 0, maxZoom: TILE_OPTS.maxZoom, zoomSnap: 0.5, zoomControl: true,
-      maxBounds: [[bounds[0][0] - 60, bounds[0][1] - 60], [bounds[1][0] + 60, bounds[1][1] + 60]], maxBoundsViscosity: 0.8
-    });
-    map.zoomControl.setPosition("bottomright");
-    const layers = {};
-    Object.entries(BASE_LAYERS).forEach(([name, url]) => {
-      layers[name] = L.tileLayer(url, { ...TILE_OPTS, noWrap: true, bounds, attribution: ATTRIBUTION,
-        updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 });
-    });
-    Object.values(layers)[0].addTo(map);
-    L.control.layers(layers, null, { position: "topright" }).addTo(map);
-    map.fitBounds(bounds);
-
-    /* ---------- Filter ---------- */
-    $("filter-btn").onclick = () => $("filters").classList.toggle("open");
-    (function buildFilters() {
-      const all = document.createElement("div");
-      all.className = "chip"; all.textContent = "Alle an/aus";
-      all.onclick = () => {
-        const anyOn = activeFilters.size > 0;
-        activeFilters = new Set(anyOn ? [] : CATEGORIES.map(c => c.id));
-        document.querySelectorAll("#filters .chip[data-id]").forEach(el => el.classList.toggle("off", anyOn));
-        render();
-      };
-      $("filters").appendChild(all);
-      CATEGORIES.forEach(c => {
-        const el = document.createElement("div");
-        el.className = "chip"; el.dataset.id = c.id; el.textContent = `${c.icon} ${c.label}`;
-        el.onclick = () => {
-          activeFilters.has(c.id) ? activeFilters.delete(c.id) : activeFilters.add(c.id);
-          el.classList.toggle("off", !activeFilters.has(c.id));
-          render();
-        };
-        $("filters").appendChild(el);
-      });
-    })();
-
-    /* ---------- Pins zeichnen ---------- */
-    function pinIcon(item, extra = "") {
-      return L.divIcon({ className: "", iconSize: [32, 32], iconAnchor: [16, 16],
-        html: `<div class="pin ${item.found ? "found" : ""} ${extra}">${catOf(item.category).icon}</div>` });
-    }
-    function popupHtml(item) {
-      const c = catOf(item.category);
-      return `<div style="min-width:170px">
-        <div style="font-size:14px;font-weight:700;color:#ff6ec7">${c.icon} ${esc(item.title)}</div>
-        <div style="font-size:12px;opacity:.75;margin-top:2px">Von: ${esc(item.author)}</div>
-        <div style="font-size:12px;margin-top:4px">${item.found ? "✅ Eingesammelt" : "⏳ Offen"}</div>
-        <button class="pbtn" style="background:#4ade80;color:#111" onclick="toggleFound('${item.id}')">${item.found ? "Wieder öffnen" : "Abhaken"}</button>
-        <button class="pbtn" style="background:#facc15;color:#111" onclick="startMove('${item.id}')">Verschieben</button>
-        <button class="pbtn" style="background:#ef4444;color:#fff" onclick="removeMarker('${item.id}')">Löschen</button>
-      </div>`;
-    }
-    function render() {
-      const keep = new Set();
-      docs.forEach(item => {
-        if (!activeFilters.has(item.category)) return;
-        keep.add(item.id);
-        const sig = [item.category, item.title, item.author, item.found, item.lat, item.lng].join("|");
-        const cur = pins[item.id];
-        if (cur && cur.sig === sig) return;
-        if (cur && item.id === movingId) return;
-        if (cur) map.removeLayer(cur.marker);
-        const marker = L.marker([item.lat, item.lng], { icon: pinIcon(item), draggable: false }).addTo(map);
-        marker.bindPopup(popupHtml(item));
-        marker.on("dragend", () => finishMove(item.id));
-        pins[item.id] = { marker, sig };
-      });
-      Object.keys(pins).forEach(id => {
-        if (!keep.has(id)) { map.removeLayer(pins[id].marker); delete pins[id]; }
-      });
-      setStatus();
-    }
-
-    /* ---------- Aktionen auf bestehenden Pins ---------- */
-    const byId = id => docs.find(d => d.id === id);
-
-    function toggleFound(id) {
-      const item = byId(id); if (!item) return;
-      item.found = !item.found;
-      render();
-      pins[id] && pins[id].marker.openPopup();
-      server("setFound", id, item.found);
-    }
-    function removeMarker(id) {
-      if (!confirm("Diesen Marker für alle löschen?")) return;
-      docs = docs.filter(d => d.id !== id);
-      render();
-      server("deleteMarker", id);
-    }
-    function startMove(id) {
-      const p = pins[id]; if (!p) return;
-      movingId = id;
-      p.marker.closePopup();
-      p.marker.dragging.enable();
-      p.marker.setIcon(pinIcon(byId(id), "moving"));
-      toast("✋ Pin ziehen, dann loslassen");
-    }
-    function finishMove(id) {
-      const p = pins[id], item = byId(id); if (!p || !item) return;
-      const ll = p.marker.getLatLng();
-      item.lat = Math.round(ll.lat * 100) / 100;
-      item.lng = Math.round(ll.lng * 100) / 100;
-      p.marker.dragging.disable();
-      movingId = null;
-      p.sig = ""; render();
-      server("moveMarker", id, item.lat, item.lng);
-    }
-
-    /* ---------- Neuen Pin setzen ---------- */
-    const sheet = $("sheet");
-    (function buildCats() {
-      CATEGORIES.forEach(c => {
-        const b = document.createElement("button");
-        b.className = "cat" + (c.id === draftCat ? " sel" : ""); b.dataset.id = c.id;
-        b.textContent = `${c.icon} ${c.label}`;
-        b.onclick = () => {
-          draftCat = c.id;
-          document.querySelectorAll(".cat").forEach(x => x.classList.toggle("sel", x.dataset.id === c.id));
-          if (draft) draft.marker.setIcon(pinIcon({ category: c.id }, "draft"));
-        };
-        $("cats").appendChild(b);
-      });
-    })();
-    $("f-author").value = store("gta6_author") || "";
-
-    map.on("click", e => {
-      if (movingId) return;
-      if (draft) { draft.marker.setLatLng(e.latlng); return; }
-      const marker = L.marker(e.latlng, { icon: pinIcon({ category: draftCat }, "draft"), draggable: true, zIndexOffset: 1000 }).addTo(map);
-      draft = { marker };
-      sheet.classList.add("open");
-      setTimeout(() => $("f-title").focus(), 200);
-    });
-
-    function closeDraft() {
-      if (draft) { map.removeLayer(draft.marker); draft = null; }
-      sheet.classList.remove("open");
-      $("f-title").value = "";
-    }
-    $("b-cancel").onclick = closeDraft;
-    $("b-save").onclick = () => {
-      if (!draft) return;
-      const ll = draft.marker.getLatLng();
-      const author = $("f-author").value.trim() || "Anonym";
-      store("gta6_author", author);
-      const item = {
-        id: "m_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-        category: draftCat,
-        title: $("f-title").value.trim() || catOf(draftCat).label,
-        author,
-        lat: Math.round(ll.lat * 100) / 100,
-        lng: Math.round(ll.lng * 100) / 100,
-        found: false
-      };
-      closeDraft();
-      docs.push(item);
-      render();
-      server("addMarker", item);
-    };
-    $("f-title").addEventListener("keydown", e => { if (e.key === "Enter") $("b-save").click(); });
-
-    /* ---------- Laden der Marker aus Google Sheet via Fetch ---------- */
-    function loadMarkers(force) {
-      if (!GAS_URL) { docs = []; render(); $("status").textContent = "⚠️ Keine GAS_URL konfiguriert"; return; }
-      if (!force && (pending > 0 || movingId)) return;
-      
-      fetch(GAS_URL + "?action=getMarkers")
-        .then(res => res.json())
-        .then(data => {
-          if (!force && (pending > 0 || movingId)) return;
-          docs = data; 
-          render();
-        })
-        .catch(() => {
-          if (force) { $("status").textContent = "❌ Verbindung zum Sheet fehlgeschlagen"; }
-        });
-    }
-    loadMarkers(true);
-    setInterval(() => { if (!document.hidden) loadMarkers(false); }, 20000);
-  </script>
-</body>
-</html>
+      maxBounds: [[bounds[0][0] - 60, bounds[0][1] - 60], [bounds[1][0

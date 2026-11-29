@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    html, body { height: 100%; width: 100%; background: #0d1626; color: #fff; overflow: hidden; }
+    #map { position: absolute; inset: 0; background: #0d1626; }
+
+    /* Filterleiste */
+    #topbar { position: absolute; top: 10px; left: 10px; right: 56px; z-index: 1000; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+    #topbar > * { pointer-events: auto; }
+    #filter-btn, .chip {
+      background: rgba(18,22,34,.92); border: 1px solid rgba(255,255,255,.15); color: #fff;
+      border-radius: 20px; font-size: 13px; padding: 7px 12px; cursor: pointer; user-select: none;
+    }
+    #filter-btn { align-self: flex-start; font-weight: 600; }
+    #filters { display: none; flex-wrap: wrap; gap: 6px; }
+    #filters.open { display: flex; }
+    .chip.off { opacity: .4; text-decoration: line-through; }
+
+    /* Statusanzeige */
+    #status { position: absolute; left: 10px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 1000;
+      background: rgba(18,22,34,.9); padding: 5px 11px; border-radius: 16px; font-size: 12px; border: 1px solid rgba(255,255,255,.15); }
+
+    /* Eingabe-Sheet */
+    #sheet { position: absolute; z-index: 2000; left: 50%; bottom: 0; transform: translate(-50%, 110%);
+      width: min(440px, 100vw); background: rgba(18,22,34,.98); border: 1px solid #ff6ec7; border-bottom: none;
+      border-radius: 16px 16px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
+      box-shadow: 0 -10px 30px rgba(0,0,0,.6); transition: transform .18s ease; }
+    #sheet.open { transform: translate(-50%, 0); }
+    #sheet .hint { font-size: 12px; color: #ff9ad9; margin-bottom: 8px; }
+    #cats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+    .cat { flex: 0 0 auto; background: rgba(255,255,255,.08); border: 1px solid transparent; color: #fff;
+      border-radius: 10px; padding: 7px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+    .cat.sel { background: rgba(255,110,199,.25); border-color: #ff6ec7; }
+    #sheet input { width: 100%; padding: 10px; margin-bottom: 8px; border-radius: 8px; font-size: 15px;
+      border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.4); color: #fff; }
+    .row { display: flex; gap: 8px; }
+    .btn { flex: 1; padding: 11px; border: none; border-radius: 9px; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .btn.save { background: #ff6ec7; color: #111; }
+    .btn.cancel { background: rgba(255,255,255,.12); color: #fff; }
+
+    /* Pins */
+    .pin { width: 32px; height: 32px; border-radius: 50%; background: #181c2c; border: 2px solid #ff6ec7;
+      display: flex; align-items: center; justify-content: center; font-size: 17px; box-shadow: 0 2px 8px rgba(0,0,0,.7); }
+    .pin.found { opacity: .5; border-color: #4ade80; }
+    .pin.draft { border-style: dashed; background: #3a1630; animation: pulse 1.2s infinite; }
+    .pin.moving { border-color: #facc15; box-shadow: 0 0 0 4px rgba(250,204,21,.35); }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(255,110,199,.3); } }
+
+    /* Popup */
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #181c2c !important; color: #fff !important; border: 1px solid rgba(255,255,255,.15); }
+    .leaflet-popup-close-button { color: #fff !important; }
+    .leaflet-control-attribution { background: rgba(18,22,34,.8) !important; color: #aaa !important; }
+    .leaflet-control-attribution a { color: #ff6ec7 !important; }
+    .leaflet-control-layers { background: #181c2c; color: #fff; border-color: rgba(255,255,255,.2); }
+    .pbtn { margin: 8px 4px 0 0; padding: 7px 10px; border: none; border-radius: 7px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="topbar">
+    <div id="filter-btn">🌴 Filter</div>
+    <div id="filters"></div>
+  </div>
+  <div id="status">⏳ Lade…</div>
+
+  <div id="sheet">
+    <div class="hint">Pin ist gesetzt – zieh ihn bei Bedarf an die genaue Stelle.</div>
+    <div id="cats"></div>
+    <input id="f-title" type="text" placeholder="Bezeichnung (optional)" maxlength="80" autocomplete="off" />
+    <input id="f-author" type="text" placeholder="Dein Name" maxlength="30" autocomplete="off" />
+    <div class="row">
+      <button class="btn cancel" id="b-cancel">Abbrechen</button>
+      <button class="btn save" id="b-save">Speichern</button>
+    </div>
+  </div>
+
+  <script>
+    /* =====================  KARTEN-KONFIG  =====================
+       1) Eigene Kacheln (empfohlen): trage hier die Adresse deines
+          GitHub-Pages-Repos ein, z. B. "https://deinname.github.io/gta6-tiles"
+          (ohne Schrägstrich am Ende). Kacheln: GTADB, CC BY 4.0.
+       2) Leer lassen = vorübergehend die Open GTA 6 Map (CC BY 4.0).      */
+    const TILE_HOST = "https://manuelgaechter.github.io/gta6-tiles";
+
+    const SOURCES = {
+      gtadb: {
+        layers: { "Tag": `${TILE_HOST}/tiles/day/{z}/{z},{y},{x}.jpg` },
+        tile: { tileSize: 256, minZoom: 0, maxNativeZoom: 5, maxZoom: 7 },
+        bounds: [[-828, 136], [-136, 672]],      // Kartenausschnitt in Karteneinheiten [lat, lng]
+        attribution: 'Kacheln: <a href="https://map.gtadb.org" target="_blank" rel="noopener">GTADB</a> (CC BY 4.0)'
+      },
+      fallback: {
+        layers: {
+          "Nacht": "https://fbritoferreira.github.io/gta6/tiles/night/{z}/{z},{y},{x}.webp",
+          "Tag":   "https://fbritoferreira.github.io/gta6/tiles/day/{z}/{z},{y},{x}.webp"
+        },
+        tile: { tileSize: 256, minZoom: 0, maxNativeZoom: 4, maxZoom: 6 },
+        bounds: [[-1024, 0], [0, 1024]],
+        attribution: '<a href="https://github.com/fbritoferreira/gta6" target="_blank" rel="noopener">Open GTA 6 Map</a> (CC BY 4.0)'
+      }
+    };
+    const SRC = TILE_HOST ? SOURCES.gtadb : SOURCES.fallback;
+    const BASE_LAYERS = SRC.layers, TILE_OPTS = SRC.tile, ATTRIBUTION = SRC.attribution;
+    const bounds = SRC.bounds;
+    /* ======================================================== */
+
+    const CATEGORIES = [
+      { id: "cards",       icon: "🃏", label: "Sammelkarten" },
+      { id: "waink",       icon: "📱", label: "WAINK-Scans" },
+      { id: "meteorites",  icon: "☄️", label: "Meteoriten" },
+      { id: "collectible", icon: "📦", label: "Collectible" },
+      { id: "car",         icon: "🏎️", label: "Auto" },
+      { id: "stunt",       icon: "🚀", label: "Stunt" },
+      { id: "encounter",   icon: "🗣️", label: "Begegnung" },
+      { id: "money",       icon: "💰", label: "Geld" },
+      { id: "danger",      icon: "⚠️", label: "Gefahr" },
+      { id: "other",       icon: "📍", label: "Sonstiges" }
+    ];
+    const catOf = id => CATEGORIES.find(c => c.id === id) || CATEGORIES[CATEGORIES.length - 1];
+
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+    const hasGas = typeof google !== "undefined" && google.script && google.script.run;
+
+    let docs = [];                 // aktueller Stand (lokal, sofort aktualisiert)
+    let pins = {};                 // id -> { marker, sig }
+    let activeFilters = new Set(CATEGORIES.map(c => c.id));
+    let pending = 0;               // laufende Server-Aufrufe
+    let movingId = null;
+    let draft = null;              // { marker, cat }
+    let draftCat = CATEGORIES[0].id;
+
+    /* ---------- Status ---------- */
+    function setStatus() {
+      $("status").textContent = pending > 0 ? "⏳ Speichere…" : `✅ ${docs.length} Marker`;
+    }
+    function toast(msg) { $("status").textContent = msg; setTimeout(setStatus, 3000); }
+
+    /* ---------- Server-Aufruf: Änderung sofort anzeigen, im Hintergrund speichern ---------- */
+    function server(fn, ...args) {
+      if (!hasGas) { toast("⚠️ Vorschau – wird nicht gespeichert"); return; }
+      pending++; setStatus();
+      google.script.run
+        .withSuccessHandler(() => { pending--; setStatus(); })
+        .withFailureHandler(err => { pending--; toast("❌ Speichern fehlgeschlagen"); loadMarkers(true); })
+        [fn](...args);
+    }
+
+    /* ---------- Karte ---------- */
+    const map = L.map("map", {
+      crs: L.CRS.Simple, minZoom: 0, maxZoom: TILE_OPTS.maxZoom, zoomSnap: 0.5, zoomControl: true,
+      maxBounds: [[bounds[0][0] - 60, bounds[0][1] - 60], [bounds[1][0] + 60, bounds[1][1] + 60]], maxBoundsViscosity: 0.8
+    });
+    map.zoomControl.setPosition("bottomright");
+    const layers = {};
+    Object.entries(BASE_LAYERS).forEach(([name, url]) => {
+      layers[name] = L.tileLayer(url, { ...TILE_OPTS, noWrap: true, bounds, attribution: ATTRIBUTION,
+        updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 });
+    });
+    Object.values(layers)[0].addTo(map);
+    L.control.layers(layers, null, { position: "topright" }).addTo(map);
+    map.fitBounds(bounds);
+
+    /* ---------- Filter ---------- */
+    $("filter-btn").onclick = () => $("filters").classList.toggle("open");
+    (function buildFilters() {
+      const all = document.createElement("div");
+      all.className = "chip"; all.textContent = "Alle an/aus";
+      all.onclick = () => {
+        const anyOn = activeFilters.size > 0;
+        activeFilters = new Set(anyOn ? [] : CATEGORIES.map(c => c.id));
+        document.querySelectorAll("#filters .chip[data-id]").forEach(el => el.classList.toggle("off", anyOn));
+        render();
+      };
+      $("filters").appendChild(all);
+      CATEGORIES.forEach(c => {
+        const el = document.createElement("div");
+        el.className = "chip"; el.dataset.id = c.id; el.textContent = `${c.icon} ${c.label}`;
+        el.onclick = () => {
+          activeFilters.has(c.id) ? activeFilters.delete(c.id) : activeFilters.add(c.id);
+          el.classList.toggle("off", !activeFilters.has(c.id));
+          render();
+        };
+        $("filters").appendChild(el);
+      });
+    })();
+
+    /* ---------- Pins zeichnen (nur Änderungen, offene Popups bleiben stehen) ---------- */
+    function pinIcon(item, extra = "") {
+      return L.divIcon({ className: "", iconSize: [32, 32], iconAnchor: [16, 16],
+        html: `<div class="pin ${item.found ? "found" : ""} ${extra}">${catOf(item.category).icon}</div>` });
+    }
+    function popupHtml(item) {
+      const c = catOf(item.category);
+      return `<div style="min-width:170px">
+        <div style="font-size:14px;font-weight:700;color:#ff6ec7">${c.icon} ${esc(item.title)}</div>
+        <div style="font-size:12px;opacity:.75;margin-top:2px">Von: ${esc(item.author)}</div>
+        <div style="font-size:12px;margin-top:4px">${item.found ? "✅ Eingesammelt" : "⏳ Offen"}</div>
+        <button class="pbtn" style="background:#4ade80;color:#111" onclick="toggleFound('${item.id}')">${item.found ? "Wieder öffnen" : "Abhaken"}</button>
+        <button class="pbtn" style="background:#facc15;color:#111" onclick="startMove('${item.id}')">Verschieben</button>
+        <button class="pbtn" style="background:#ef4444;color:#fff" onclick="removeMarker('${item.id}')">Löschen</button>
+      </div>`;
+    }
+    function render() {
+      const keep = new Set();
+      docs.forEach(item => {
+        if (!activeFilters.has(item.category)) return;
+        keep.add(item.id);
+        const sig = [item.category, item.title, item.author, item.found, item.lat, item.lng].join("|");
+        const cur = pins[item.id];
+        if (cur && cur.sig === sig) return;
+        if (cur && item.id === movingId) return;
+        if (cur) map.removeLayer(cur.marker);
+        const marker = L.marker([item.lat, item.lng], { icon: pinIcon(item), draggable: false }).addTo(map);
+        marker.bindPopup(popupHtml(item));
+        marker.on("dragend", () => finishMove(item.id));
+        pins[item.id] = { marker, sig };
+      });
+      Object.keys(pins).forEach(id => {
+        if (!keep.has(id)) { map.removeLayer(pins[id].marker); delete pins[id]; }
+      });
+      setStatus();
+    }
+
+    /* ---------- Aktionen auf bestehenden Pins ---------- */
+    const byId = id => docs.find(d => d.id === id);
+
+    function toggleFound(id) {
+      const item = byId(id); if (!item) return;
+      item.found = !item.found;
+      render();
+      pins[id] && pins[id].marker.openPopup();
+      server("setFound", id, item.found);
+    }
+    function removeMarker(id) {
+      if (!confirm("Diesen Marker für alle löschen?")) return;
+      docs = docs.filter(d => d.id !== id);
+      render();
+      server("deleteMarker", id);
+    }
+    function startMove(id) {
+      const p = pins[id]; if (!p) return;
+      movingId = id;
+      p.marker.closePopup();
+      p.marker.dragging.enable();
+      p.marker.setIcon(pinIcon(byId(id), "moving"));
+      toast("✋ Pin ziehen, dann loslassen");
+    }
+    function finishMove(id) {
+      const p = pins[id], item = byId(id); if (!p || !item) return;
+      const ll = p.marker.getLatLng();
+      item.lat = Math.round(ll.lat * 100) / 100;
+      item.lng = Math.round(ll.lng * 100) / 100;
+      p.marker.dragging.disable();
+      movingId = null;
+      p.sig = ""; render();
+      server("moveMarker", id, item.lat, item.lng);
+    }
+
+    /* ---------- Neuen Pin setzen ---------- */
+    const sheet = $("sheet");
+    (function buildCats() {
+      CATEGORIES.forEach(c => {
+        const b = document.createElement("button");
+        b.className = "cat" + (c.id === draftCat ? " sel" : ""); b.dataset.id = c.id;
+        b.textContent = `${c.icon} ${c.label}`;
+        b.onclick = () => {
+          draftCat = c.id;
+          document.querySelectorAll(".cat").forEach(x => x.classList.toggle("sel", x.dataset.id === c.id));
+          if (draft) draft.marker.setIcon(pinIcon({ category: c.id }, "draft"));
+        };
+        $("cats").appendChild(b);
+      });
+    })();
+    $("f-author").value = store("gta6_author") || "";
+
+    map.on("click", e => {
+      if (movingId) return;
+      if (draft) { draft.marker.setLatLng(e.latlng); return; }       // zweiter Klick verschiebt den Entwurf
+      const marker = L.marker(e.latlng, { icon: pinIcon({ category: draftCat }, "draft"), draggable: true, zIndexOffset: 1000 }).addTo(map);
+      draft = { marker };
+      sheet.classList.add("open");
+      setTimeout(() => $("f-title").focus(), 200);
+    });
+
+    function closeDraft() {
+      if (draft) { map.removeLayer(draft.marker); draft = null; }
+      sheet.classList.remove("open");
+      $("f-title").value = "";
+    }
+    $("b-cancel").onclick = closeDraft;
+    $("b-save").onclick = () => {
+      if (!draft) return;
+      const ll = draft.marker.getLatLng();
+      const author = $("f-author").value.trim() || "Anonym";
+      store("gta6_author", author);
+      const item = {
+        id: "m_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        category: draftCat,
+        title: $("f-title").value.trim() || catOf(draftCat).label,
+        author,
+        lat: Math.round(ll.lat * 100) / 100,
+        lng: Math.round(ll.lng * 100) / 100,
+        found: false
+      };
+      closeDraft();
+      docs.push(item);
+      render();
+      server("addMarker", item);
+    };
+    $("f-title").addEventListener("keydown", e => { if (e.key === "Enter") $("b-save").click(); });
+
+    /* ---------- Laden & Abgleich mit anderen ---------- */
+    function loadMarkers(force) {
+      if (!hasGas) { docs = []; render(); $("status").textContent = "⚠️ Vorschau-Modus"; return; }
+      if (!force && (pending > 0 || movingId)) return;        // eigene Änderungen nicht überschreiben
+      google.script.run
+        .withSuccessHandler(data => {
+          if (!force && (pending > 0 || movingId)) return;
+          docs = data; render();
+        })
+        .withFailureHandler(() => toast("❌ Laden fehlgeschlagen"))
+        .getMarkers();
+    }
+    loadMarkers(true);
+    setInterval(() => { if (!document.hidden) loadMarkers(false); }, 20000);
+  </script>
+</body>
+</html>

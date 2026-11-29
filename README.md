@@ -1,8 +1,8 @@
 # gta6-tiles
 
-[![Map öffnen](https://img.shields.io/badge/🗺️_GTA_VI_Map-Live_öffnen-ff6ec7?style=for-the-badge)](https://manuelgaechter.github.io/gta6-tiles/)
+[![Map öffnen](https://img.shields.io/badge/🗺️_GTA_VI_Map-Live_öffnen-ff6ec7?style=for-the-badge)](https://manuelgaechter.github.io/gta6-map/)
 
-[🚀 GTA VI Crew-Map im Browser öffnen](https://manuelgaechter.github.io/gta6-tiles/)
+[🚀 GTA VI Crew-Map im Browser öffnen](https://manuelgaechter.github.io/gta6-map/)
 
 
 Kartenkacheln für eine private GTA-VI-Crew-Karte.
